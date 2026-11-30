@@ -65,7 +65,7 @@ export class WhatsappAccountsComponent implements OnInit {
     }
   }
 
-  async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
+async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
   if (!this.facebookSdkReady || this.connectingMode) {
     return;
   }
@@ -91,7 +91,7 @@ export class WhatsappAccountsComponent implements OnInit {
     );
 
     // Step 3: Refresh the connected accounts.
-    await this.loadAccounts();
+    this.loadAccounts();
 
     this.successMessage =
       response.message || 'WhatsApp account connected successfully.';
