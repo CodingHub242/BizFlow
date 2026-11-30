@@ -107,6 +107,8 @@ async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
     this.errorMessage =
       error.error?.message ||
       `WhatsApp connection failed (HTTP ${error.status}).`;
+
+      this.cdr.detectChanges();
   } else {
     this.errorMessage =
       error instanceof Error
@@ -137,7 +139,7 @@ async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
     .pipe(finalize(() => (this.loading = false)))
     .subscribe({
       next: (response) => {
-       
+        this.loading = false;
         const pagination = response?.data;
 
         this.accounts = pagination?.data ?? [];
@@ -145,7 +147,7 @@ async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
         this.currentPage = pagination.current_page;
         this.lastPage = pagination.last_page;
         this.totalAccounts = pagination.total;
-        this.loading = false;
+       
 
         this.cdr.detectChanges();
       },
