@@ -68,7 +68,7 @@ export class WhatsappAccountsComponent implements OnInit {
     if (!this.facebookSdkReady || this.connectingMode) {
       return;
     }
-
+    console.log('Started');
     this.clearMessages();
     this.pendingSignupResult = null;
     this.connectingMode = mode;
