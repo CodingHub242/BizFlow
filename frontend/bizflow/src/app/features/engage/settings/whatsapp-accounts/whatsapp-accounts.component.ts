@@ -9,7 +9,7 @@ import {
 import { FacebookSdkService } from '../../../../core/services/facebook-sdk.service';
 import { environment } from '../../../../../environments/environment';
 import {WhatsAppEmbeddedSignupService,WhatsAppSignupMode,WhatsAppSignupResult} from '../../../../core/services/whatsapp-embedded-signup.service';
-
+import { HttpErrorResponse } from '@angular/common/http';
 
 @Component({
   selector: 'app-whatsapp-accounts',
@@ -103,10 +103,21 @@ async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
   } catch (error) {
     console.error('WhatsApp connection failed:', error);
 
+    if (error instanceof HttpErrorResponse) {
+    this.errorMessage =
+      error.error?.message ||
+      `WhatsApp connection failed (HTTP ${error.status}).`;
+  } else {
     this.errorMessage =
       error instanceof Error
         ? error.message
         : 'WhatsApp connection failed. Please try again.';
+  }
+
+    // this.errorMessage =
+    //   error instanceof Error
+    //     ? error.message
+    //     : 'WhatsApp connection failed. Please try again.';
 
       this.cdr.detectChanges();
 

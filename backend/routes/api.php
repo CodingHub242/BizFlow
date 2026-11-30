@@ -714,7 +714,7 @@ Route::middleware('auth:sanctum','tenant.approved')->group(function () {
 		    'connect',
 		])->middleware([
 		        'permission:engage.whatsapp.manage',
-		        'throttle:5,1',
+		        'throttle:10,1',
 		    ]);
 
         Route::get('/accounts/{account}', [
