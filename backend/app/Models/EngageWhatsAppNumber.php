@@ -8,8 +8,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class EngageWhatsAppNumber extends Model
 {
-    protected $table = 'engage_whatsapp_numbers';
-
+	 protected $table = 'engage_whatsapp_numbers';
+	
     protected $fillable = [
         'tenant_id',
         'whatsapp_account_id',
@@ -20,12 +20,17 @@ class EngageWhatsAppNumber extends Model
         'messaging_limit_tier',
         'is_default',
         'status',
+		'onboarding_mode',
+		'signup_event',
+		'is_on_biz_app',
+		'platform_type',
     ];
 
     protected function casts(): array
     {
         return [
             'is_default' => 'boolean',
+            'is_on_biz_app' => 'boolean',
         ];
     }
 

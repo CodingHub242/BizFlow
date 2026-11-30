@@ -131,49 +131,97 @@ class EngageWhatsAppController extends Controller
     }
 
 	
-	public function connect(
-	    Request $request,
-	    EngageWhatsAppConnectionService $connectionService
-	) {
-	    $validated = $request->validate([
-	        'code' => ['required', 'string', 'max:4096'],
-	        'waba_id' => ['required', 'string', 'regex:/^\d+$/', 'max:50'],
-	        'phone_number_id' => ['required', 'string', 'regex:/^\d+$/', 'max:50'],
-	        'business_id' => ['nullable', 'string', 'regex:/^\d+$/', 'max:50'],
-	    ]);
 	
-	    try {
-	        $result = $connectionService->connect(
-	            tenantId: (int) $request->user()->tenant_id,
-	            userId: (int) $request->user()->id,
-	            code: $validated['code'],
-	            expectedWabaId: $validated['waba_id'],
-	            expectedPhoneNumberId: $validated['phone_number_id'],
-	        );
-	
-	        return response()->json([
-	            'success' => true,
-	            'message' => $result['webhook_subscribed']
-	                ? 'WhatsApp account connected successfully.'
-	                : 'WhatsApp account connected, but webhook subscription needs attention.',
-	            'data' => $result['account'],
-	            'webhook_subscribed' => $result['webhook_subscribed'],
-	            'webhook_subscription_error' =>
-	                $result['webhook_subscription_error'],
-	        ]);
-	
-	    } catch (RuntimeException $exception) {
-	        Log::warning('WhatsApp Embedded Signup connection failed.', [
-	            'tenant_id' => $request->user()->tenant_id,
-	            'user_id' => $request->user()->id,
-	            'reason' => $exception->getMessage(),
-	        ]);
-	
-	        return response()->json([
-	            'success' => false,
-	            'message' => $exception->getMessage(),
-	        ], 502);
-	    }
-	}
+public function connect(
+    Request $request,
+    EngageWhatsAppConnectionService $connectionService
+) {
+    $validated = $request->validate([
+        'code' => ['required', 'string', 'max:4096'],
+
+        'waba_id' => [
+            'required',
+            'string',
+            'regex:/^\d+$/',
+            'max:50',
+        ],
+
+        'phone_number_id' => [
+            'required',
+            'string',
+            'regex:/^\d+$/',
+            'max:50',
+        ],
+
+        'business_id' => [
+            'nullable',
+            'string',
+            'regex:/^\d+$/',
+            'max:50',
+        ],
+
+        'onboarding_mode' => [
+            'required',
+            'in:standard,coexistence',
+        ],
+
+        'signup_event' => [
+            'required',
+            'in:FINISH,FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING',
+        ],
+    ]);
+
+    // Ensure the selected mode agrees with Meta's completion event.
+    $expectedMode = $validated['signup_event'] ===
+        'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'
+            ? 'coexistence'
+            : 'standard';
+
+    if ($validated['onboarding_mode'] !== $expectedMode) {
+        return response()->json([
+            'success' => false,
+            'message' => 'The WhatsApp onboarding mode does not match Meta’s completion event.',
+        ], 422);
+    }
+
+    try {
+        $result = $connectionService->connect(
+            tenantId: (int) $request->user()->tenant_id,
+            userId: (int) $request->user()->id,
+            code: $validated['code'],
+            expectedWabaId: $validated['waba_id'],
+            expectedPhoneNumberId: $validated['phone_number_id'],
+            businessId: $validated['business_id'] ?? null,
+            onboardingMode: $validated['onboarding_mode'],
+            signupEvent: $validated['signup_event'],
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => $result['webhook_subscribed']
+                ? 'WhatsApp account connected successfully.'
+                : 'WhatsApp account connected, but webhook subscription needs attention.',
+            'data' => $result['account'],
+            'webhook_subscribed' => $result['webhook_subscribed'],
+            'webhook_subscription_error' =>
+                $result['webhook_subscription_error'],
+            'coexistence' => $result['coexistence'] ?? null,
+            'sync' => $result['sync'] ?? null,
+        ]);
+
+    } catch (RuntimeException $exception) {
+        Log::warning('WhatsApp Embedded Signup connection failed.', [
+            'tenant_id' => $request->user()->tenant_id,
+            'user_id' => $request->user()->id,
+            'reason' => $exception->getMessage(),
+        ]);
+
+        return response()->json([
+            'success' => false,
+            'message' => $exception->getMessage(),
+        ], 502);
+    }
+}
+
 
 }
