@@ -424,6 +424,8 @@ export interface ConnectWhatsAppPayload {
   waba_id: string;
   phone_number_id: string;
   business_id?: string | null;
+  onboarding_mode: 'standard' | 'coexistence';
+  signup_event: string;
 }
 
 

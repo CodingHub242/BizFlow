@@ -48,6 +48,7 @@ declare global {
 })
 export class FacebookSdkService {
   private sdkPromise?: Promise<void>;
+  private sdkInitialized = false;
 
   loadSdk(): Promise<void> {
     if (this.sdkPromise) {
@@ -60,10 +61,11 @@ export class FacebookSdkService {
         return;
       }
 
-      if (window.FB) {
-        resolve();
-        return;
-      }
+     if (window.FB) {
+      this.initializeSdk();
+      resolve();
+      return;
+    }
 
       window.fbAsyncInit = () => {
         if (!window.FB) {
@@ -71,12 +73,7 @@ export class FacebookSdkService {
           return;
         }
 
-        window.FB.init({
-          appId: environment.meta.appId,
-          autoLogAppEvents: true,
-          xfbml: false,
-          version: environment.meta.graphApiVersion,
-        });
+       this.initializeSdk();
 
         resolve();
       };
@@ -121,4 +118,19 @@ export class FacebookSdkService {
 
     return window.FB;
   }
+
+  private initializeSdk(): void {
+  if (!window.FB || this.sdkInitialized) {
+    return;
+  }
+
+  window.FB.init({
+    appId: environment.meta.appId,
+    autoLogAppEvents: true,
+    xfbml: false,
+    version: environment.meta.graphApiVersion,
+  });
+
+  this.sdkInitialized = true;
+}
 }

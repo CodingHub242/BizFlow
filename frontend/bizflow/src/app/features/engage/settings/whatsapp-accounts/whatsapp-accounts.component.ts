@@ -87,6 +87,8 @@ async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
         waba_id: result.wabaId,
         phone_number_id: result.phoneNumberId,
         business_id: result.businessId ?? null,
+        onboarding_mode: result.onboardingMode,
+        signup_event: result.signupEvent,
       })
     );
 
