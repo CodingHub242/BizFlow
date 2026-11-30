@@ -15,6 +15,9 @@ interface MetaSessionData {
   waba_id?: string;
   phone_number_id?: string;
   business_id?: string;
+
+  error_message?: string;
+  current_step?: string;
 }
 
 interface MetaSignupEvent {
@@ -88,8 +91,9 @@ export class WhatsAppEmbeddedSignupService {
         });
       };
 
+      
       const handleMessage = (event: MessageEvent) => {
-        // Only accept messages originating from Facebook.
+        // Accept messages only from Facebook domains.
         try {
           const origin = new URL(event.origin);
 
@@ -106,7 +110,17 @@ export class WhatsAppEmbeddedSignupService {
           return;
         }
 
-        const message = event.data as MetaSignupEvent;
+        let message: MetaSignupEvent;
+
+        try {
+          message =
+            typeof event.data === 'string'
+              ? JSON.parse(event.data)
+              : event.data;
+        } catch {
+          console.warn('Could not parse Meta signup event:', event.data);
+          return;
+        }
 
         if (
           !message ||
@@ -116,21 +130,32 @@ export class WhatsAppEmbeddedSignupService {
           return;
         }
 
-        if (message.event === 'CANCEL') {
+        console.log('Meta Embedded Signup event:', message);
+
+        if (
+          message.event === 'CANCEL'
+        ) {
           fail('WhatsApp onboarding was cancelled.');
           return;
         }
 
         if (message.event === 'ERROR') {
-          fail('Meta reported an error during WhatsApp onboarding.');
+          fail(
+            message.data?.error_message ||
+            'Meta reported an error during WhatsApp onboarding.'
+          );
           return;
         }
 
-        if (message.event === 'FINISH') {
+        if (
+          message.event === 'FINISH' ||
+          message.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'
+        ) {
           sessionData = message.data ?? {};
           completeIfReady();
         }
       };
+
 
       const timeout = window.setTimeout(() => {
         fail('WhatsApp onboarding timed out. Please try again.');
@@ -153,12 +178,18 @@ export class WhatsAppEmbeddedSignupService {
       try {
         window.FB!.login(
           (response) => {
+            console.log('Facebook Login callback received:', {
+              status: response.status,
+              authResponseReceived: !!response.authResponse,
+              codeReceived: !!response.authResponse?.code,
+              authResponse: response.authResponse,
+            });
             const code = response.authResponse?.code;
 
             if (!code) {
               fail(
                 'Meta authorization did not return a code. ' +
-                'Please retry the connection.'
+                'Check the Facebook Login callback and configuration.'
               );
               return;
             }
