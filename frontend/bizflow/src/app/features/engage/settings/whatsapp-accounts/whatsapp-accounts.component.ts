@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, inject,ChangeDetectorRef } from '@angular/core';
-import { finalize } from 'rxjs';
+import { finalize,firstValueFrom  } from 'rxjs';
 import {
   EngageService,
   EngageWhatsAppAccount,
@@ -9,6 +9,7 @@ import {
 import { FacebookSdkService } from '../../../../core/services/facebook-sdk.service';
 import { environment } from '../../../../../environments/environment';
 import {WhatsAppEmbeddedSignupService,WhatsAppSignupMode,WhatsAppSignupResult} from '../../../../core/services/whatsapp-embedded-signup.service';
+
 
 @Component({
   selector: 'app-whatsapp-accounts',
@@ -65,47 +66,55 @@ export class WhatsappAccountsComponent implements OnInit {
   }
 
   async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
-    if (!this.facebookSdkReady || this.connectingMode) {
-      return;
-    }
-    console.log('Started');
-    this.clearMessages();
-    this.pendingSignupResult = null;
-    this.connectingMode = mode;
-
-    try {
-      const result = await this.embeddedSignup.launch(mode);
-
-      this.pendingSignupResult = result;
-
-      console.log(this.pendingSignupResult);
-
-      this.successMessage =
-        'Meta onboarding completed. WhatsApp account details received.';
-
-      // console.log('WhatsApp signup completed:', {
-      //   wabaId: result.wabaId,
-      //   phoneNumberId: result.phoneNumberId,
-      //   businessId: result.businessId,
-      // });
-
-      this.cdr.detectChanges();
-
-    } catch (error) {
-      console.error('WhatsApp signup failed:', error);
-
-      this.errorMessage =
-        error instanceof Error
-          ? error.message
-          : 'WhatsApp onboarding failed. Please try again.';
-
-          this.cdr.detectChanges();
-
-    } finally {
-      this.connectingMode = null;
-      this.cdr.detectChanges();
-    }
+  if (!this.facebookSdkReady || this.connectingMode) {
+    return;
   }
+
+  this.clearMessages();
+  this.pendingSignupResult = null;
+  this.connectingMode = mode;
+
+  try {
+    // Step 1: Complete Meta Embedded Signup.
+    const result = await this.embeddedSignup.launch(mode);
+
+    this.pendingSignupResult = result;
+
+    // Step 2: Exchange the code and save the account through Laravel.
+    const response = await firstValueFrom(
+      this.engageService.connectWhatsApp({
+        code: result.code,
+        waba_id: result.wabaId,
+        phone_number_id: result.phoneNumberId,
+        business_id: result.businessId ?? null,
+      })
+    );
+
+    // Step 3: Refresh the connected accounts.
+    await this.loadAccounts();
+
+    this.successMessage =
+      response.message || 'WhatsApp account connected successfully.';
+
+    this.pendingSignupResult = null;
+
+    this.cdr.detectChanges();
+
+  } catch (error) {
+    console.error('WhatsApp connection failed:', error);
+
+    this.errorMessage =
+      error instanceof Error
+        ? error.message
+        : 'WhatsApp connection failed. Please try again.';
+
+      this.cdr.detectChanges();
+
+  } finally {
+    this.connectingMode = null;
+    this.cdr.detectChanges();
+  }
+}
 
   loadAccounts(page = this.currentPage): void {
   this.loading = true;

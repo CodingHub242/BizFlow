@@ -6,6 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\EngageWhatsAppAccount;
 use App\Models\EngageWhatsAppNumber;
 use Illuminate\Http\Request;
+use App\Services\Engage\EngageWhatsAppConnectionService;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Illuminate\Support\Facades\DB;
 
 class EngageWhatsAppController extends Controller
@@ -126,4 +129,51 @@ class EngageWhatsAppController extends Controller
             'message' => 'WhatsApp number status updated.',
         ]);
     }
+
+	
+	public function connect(
+	    Request $request,
+	    EngageWhatsAppConnectionService $connectionService
+	) {
+	    $validated = $request->validate([
+	        'code' => ['required', 'string', 'max:4096'],
+	        'waba_id' => ['required', 'string', 'regex:/^\d+$/', 'max:50'],
+	        'phone_number_id' => ['required', 'string', 'regex:/^\d+$/', 'max:50'],
+	        'business_id' => ['nullable', 'string', 'regex:/^\d+$/', 'max:50'],
+	    ]);
+	
+	    try {
+	        $result = $connectionService->connect(
+	            tenantId: (int) $request->user()->tenant_id,
+	            userId: (int) $request->user()->id,
+	            code: $validated['code'],
+	            expectedWabaId: $validated['waba_id'],
+	            expectedPhoneNumberId: $validated['phone_number_id'],
+	        );
+	
+	        return response()->json([
+	            'success' => true,
+	            'message' => $result['webhook_subscribed']
+	                ? 'WhatsApp account connected successfully.'
+	                : 'WhatsApp account connected, but webhook subscription needs attention.',
+	            'data' => $result['account'],
+	            'webhook_subscribed' => $result['webhook_subscribed'],
+	            'webhook_subscription_error' =>
+	                $result['webhook_subscription_error'],
+	        ]);
+	
+	    } catch (RuntimeException $exception) {
+	        Log::warning('WhatsApp Embedded Signup connection failed.', [
+	            'tenant_id' => $request->user()->tenant_id,
+	            'user_id' => $request->user()->id,
+	            'reason' => $exception->getMessage(),
+	        ]);
+	
+	        return response()->json([
+	            'success' => false,
+	            'message' => $exception->getMessage(),
+	        ], 502);
+	    }
+	}
+
 }

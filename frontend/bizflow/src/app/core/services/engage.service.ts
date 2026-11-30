@@ -419,6 +419,13 @@ export interface BeezBudSettingsResponse {
   message?: string;
 }
 
+export interface ConnectWhatsAppPayload {
+  code: string;
+  waba_id: string;
+  phone_number_id: string;
+  business_id?: string | null;
+}
+
 
 export type EngageLifecycleStatus = 'prospect' | 'lead' | 'customer';
 
@@ -750,5 +757,14 @@ handBackToBeezBud(
   );
 }
 
+
+connectWhatsApp(
+  payload: ConnectWhatsAppPayload
+): Observable<EngageWhatsAppAccountResponse> {
+  return this.http.post<EngageWhatsAppAccountResponse>(
+    `${this.apiUrl}/whatsapp/accounts`,
+    payload
+  );
+}
 
 }

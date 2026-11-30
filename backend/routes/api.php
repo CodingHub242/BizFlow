@@ -709,6 +709,14 @@ Route::middleware('auth:sanctum','tenant.approved')->group(function () {
             'accounts',
         ])->middleware('permission:engage.whatsapp.view');
 
+		Route::post('/accounts', [
+		    EngageWhatsAppController::class,
+		    'connect',
+		])->middleware([
+		        'permission:engage.whatsapp.manage',
+		        'throttle:5,1',
+		    ]);
+
         Route::get('/accounts/{account}', [
             EngageWhatsAppController::class,
             'showAccount',

@@ -45,6 +45,7 @@ return [
     ],
 
 	'whatsapp' => [
+		'app_id' => env('META_APP_ID'),
         'webhook_verify_token' => env('WHATSAPP_WEBHOOK_VERIFY_TOKEN'),
         'app_secret' => env('META_APP_SECRET'),
 		'test_access_token' => env('WHATSAPP_TEST_ACCESS_TOKEN'),
