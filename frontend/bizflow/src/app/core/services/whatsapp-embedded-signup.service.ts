@@ -178,12 +178,12 @@ export class WhatsAppEmbeddedSignupService {
       try {
         window.FB!.login(
           (response) => {
-            console.log('Facebook Login callback received:', {
-              status: response.status,
-              authResponseReceived: !!response.authResponse,
-              codeReceived: !!response.authResponse?.code,
-              authResponse: response.authResponse,
-            });
+            // console.log('Facebook Login callback received:', {
+            //   status: response.status,
+            //   authResponseReceived: !!response.authResponse,
+            //   codeReceived: !!response.authResponse?.code,
+            //   authResponse: response.authResponse,
+            // });
             const code = response.authResponse?.code;
 
             if (!code) {
