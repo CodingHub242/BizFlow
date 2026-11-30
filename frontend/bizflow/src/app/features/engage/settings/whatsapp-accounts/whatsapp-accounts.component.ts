@@ -78,6 +78,8 @@ export class WhatsappAccountsComponent implements OnInit {
 
       this.pendingSignupResult = result;
 
+      console.log(this.pendingSignupResult);
+
       this.successMessage =
         'Meta onboarding completed. WhatsApp account details received.';
 
@@ -96,6 +98,8 @@ export class WhatsappAccountsComponent implements OnInit {
         error instanceof Error
           ? error.message
           : 'WhatsApp onboarding failed. Please try again.';
+
+          this.cdr.detectChanges();
 
     } finally {
       this.connectingMode = null;
