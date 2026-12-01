@@ -143,26 +143,31 @@ class EngageWhatsAppAppContactSyncService
 
             // Insert if new. If it already exists, we lock and compare
             // the source timestamp before applying the update.
-            DB::table('engage_whatsapp_app_contacts')->insertOrIgnore(
-                $attributes
-            );
+            $inserted = DB::table('engage_whatsapp_app_contacts')
+			    ->insertOrIgnore($attributes);
+			
+			// A newly inserted contact already contains this event's data.
+			if ($inserted > 0) {
+			    return true;
+			}
+
 
             $appContact = EngageWhatsAppAppContact::query()
-                ->where('whatsapp_number_id', $sync->whatsapp_number_id)
-                ->where('normalized_phone', $normalizedPhone)
-                ->lockForUpdate()
-                ->first();
-
-            if (!$appContact) {
-                throw new \RuntimeException(
-                    'WhatsApp App contact could not be persisted.'
-                );
-            }
+			    ->where('whatsapp_number_id', $sync->whatsapp_number_id)
+			    ->where('normalized_phone', $normalizedPhone)
+			    ->lockForUpdate()
+			    ->first();
+			
+			if (!$appContact) {
+			    throw new \RuntimeException(
+			        'WhatsApp App contact could not be persisted.'
+			    );
+			}
 
             // Ignore duplicate or out-of-order updates.
-            if ($updatedAt->lte($appContact->source_updated_at)) {
-                return false;
-            }
+			if ($updatedAt->lte($appContact->source_updated_at)) {
+				return false;
+			}
 
             $appContact->phone_number = $phone;
             $appContact->status = $action === 'add'
