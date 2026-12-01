@@ -717,6 +717,16 @@ Route::middleware('auth:sanctum','tenant.approved')->group(function () {
 		        'throttle:10,1',
 		    ]);
 
+		Route::post('/numbers/{number}/sync-history', [
+		    EngageWhatsAppController::class,
+		    'syncHistory',
+		])
+		    ->whereNumber('number')
+		    ->middleware([
+		        'permission:engage.whatsapp.manage',
+		        'throttle:3,1',
+		    ]);
+
         Route::get('/accounts/{account}', [
             EngageWhatsAppController::class,
             'showAccount',

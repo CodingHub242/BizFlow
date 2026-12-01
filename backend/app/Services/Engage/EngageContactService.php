@@ -22,11 +22,11 @@ class EngageContactService
         string $phone,
         ?string $name = null
     ): EngageContact {
-        $normalizedPhone = $this->normalizeGhanaPhone($phone);
+        $normalizedPhone = $this->normalizePhoneNumber($phone);
 
         if (!$normalizedPhone) {
             throw new InvalidArgumentException(
-                'A valid Ghanaian phone number is required.'
+               'A valid international phone number is required.'
             );
         }
 
@@ -95,29 +95,88 @@ class EngageContactService
         });
     }
 
+	
+/**
+ * Normalize WhatsApp phone numbers to international E.164-style format.
+ *
+ * Supports:
+ * - +233241234567
+ * - 233241234567
+ * - 00233241234567
+ * - 0241234567 (Ghana local format)
+ *
+ * Other national-format numbers require a country code because their
+ * country cannot safely be inferred from the number alone.
+ */
+public function normalizePhoneNumber(string $phone): ?string
+{
+    $phone = trim($phone);
+
+    if ($phone === '') {
+        return null;
+    }
+
+    // Remove common formatting characters but preserve a leading plus.
+    $phone = preg_replace('/[\s().-]+/', '', $phone);
+
+    // Convert international dialing prefix 00 to an international number.
+    if (str_starts_with($phone, '00')) {
+        $phone = '+' . substr($phone, 2);
+    }
+
+    $digits = preg_replace('/\D+/', '', $phone);
+
+    if (!$digits) {
+        return null;
+    }
+
+    // Preserve existing Ghana local-number support.
+    if (preg_match('/^0[25]\d{8}$/', $digits)) {
+        $digits = '233' . substr($digits, 1);
+    }
+
+    // E.164 allows a maximum of 15 digits, excluding the plus sign.
+    if (
+        !preg_match('/^[1-9]\d{6,14}$/', $digits)
+    ) {
+        return null;
+    }
+
+    return '+' . $digits;
+}
+
+/**
+ * Backward-compatible alias for existing Ghana-specific callers.
+ */
+public function normalizeGhanaPhone(string $phone): ?string
+{
+    return $this->normalizePhoneNumber($phone);
+}
+
+
     /**
      * Normalize supported Ghanaian phone formats to +233XXXXXXXXX.
      */
-    public function normalizeGhanaPhone(string $phone): ?string
-    {
-        $digits = preg_replace('/\D+/', '', $phone);
+    // public function normalizeGhanaPhone(string $phone): ?string
+    // {
+    //     $digits = preg_replace('/\D+/', '', $phone);
 
-        if (!$digits) {
-            return null;
-        }
+    //     if (!$digits) {
+    //         return null;
+    //     }
 
-       // Local Ghana format: 0241234567 or 0501234567
-        if (preg_match('/^0[25]\d{8}$/', $digits)) {
-            return '+233' . substr($digits, 1);
-        }
+    //    // Local Ghana format: 0241234567 or 0501234567
+    //     if (preg_match('/^0[25]\d{8}$/', $digits)) {
+    //         return '+233' . substr($digits, 1);
+    //     }
 
-        // International format: 233241234567 or 233501234567
-        if (preg_match('/^233[25]\d{8}$/', $digits)) {
-            return '+' . $digits;
-        }
+    //     // International format: 233241234567 or 233501234567
+    //     if (preg_match('/^233[25]\d{8}$/', $digits)) {
+    //         return '+' . $digits;
+    //     }
 
-        return null;
-    }
+    //     return null;
+    // }
 
     /**
      * Find an existing Core customer using tenant-scoped phone matching.
@@ -147,7 +206,7 @@ public function findCoreCustomersByPhone(
         ->whereNotNull('phone')
         ->get()
         ->filter(function (Customer $customer) use ($normalizedPhone) {
-            return $this->normalizeGhanaPhone($customer->phone)
+            return $this->normalizePhoneNumber($customer->phone)
                 === $normalizedPhone;
         })
         ->values();
@@ -165,11 +224,11 @@ public function resolveHistoricalContact(
     ?string $name,
     Carbon $messageTimestamp
 ): EngageContact {
-    $normalizedPhone = $this->normalizeGhanaPhone($phone);
+    $normalizedPhone = $this->normalizePhoneNumber($phone);
 
     if (!$normalizedPhone) {
         throw new InvalidArgumentException(
-            'A valid Ghanaian phone number is required.'
+            'A valid international phone number is required.'
         );
     }
 

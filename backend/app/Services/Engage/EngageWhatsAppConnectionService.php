@@ -460,7 +460,7 @@ class EngageWhatsAppConnectionService
                 'whatsapp_account_id' => $account->id,
                 'whatsapp_number_id' => $lockedNumber->id,
                 'sync_type' => $syncType,
-                'status' => 'processing',
+                'status' => 'requesting',
                 'requested_at' => now(),
             ]);
         });
@@ -528,13 +528,33 @@ class EngageWhatsAppConnectionService
                 ];
             }
 
-            $sync->update([
-                'status' => 'requested',
-                'request_id' => $requestId,
-                'metadata' => [
-                    'response' => $response->json(),
-                ],
-            ]);
+            $sync = DB::transaction(function () use (
+                $sync,
+                $requestId,
+                $response
+            ) {
+                $lockedSync = EngageWhatsAppSync::query()
+                    ->whereKey($sync->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $metadata = $lockedSync->metadata ?? [];
+                $metadata['response'] = $response->json();
+
+                $updates = [
+                    'request_id' => $requestId,
+                    'metadata' => $metadata,
+                ];
+
+                // Do not overwrite a status already advanced by a webhook.
+                if ($lockedSync->status === 'requesting') {
+                    $updates['status'] = 'requested';
+                }
+
+                $lockedSync->update($updates);
+
+                return $lockedSync->fresh();
+            });
 
             return [
                 'status' => 'requested',
@@ -577,4 +597,76 @@ class EngageWhatsAppConnectionService
             ? $message
             : null;
     }
+
+	
+/**
+ * Manually request history synchronization for an existing
+ * Coexistence number.
+ *
+ * A request is attempted only once. Existing attempts, including
+ * failed or unknown attempts, are never repeated.
+ */
+public function requestHistorySync(
+    int $tenantId,
+    int $numberId
+): array {
+    $number = EngageWhatsAppNumber::query()
+        ->with('account')
+        ->where('tenant_id', $tenantId)
+        ->whereKey($numberId)
+        ->where('status', 'active')
+        ->firstOrFail();
+
+    $account = $number->account;
+
+    if (
+        !$account ||
+        (int) $account->tenant_id !== $tenantId ||
+        $account->status !== 'active'
+    ) {
+        throw ValidationException::withMessages([
+            'number' => ['The WhatsApp account is not active.'],
+        ]);
+    }
+
+    if (
+        $number->onboarding_mode !== 'coexistence' ||
+        $number->is_on_biz_app !== true ||
+        $number->platform_type !== 'CLOUD_API'
+    ) {
+        throw ValidationException::withMessages([
+            'number' => [
+                'History synchronization is only available for verified Coexistence numbers.',
+            ],
+        ]);
+    }
+
+    $accessToken = $account->access_token;
+
+    if (!is_string($accessToken) || $accessToken === '') {
+        throw new RuntimeException(
+            'The WhatsApp account does not have a valid access token.'
+        );
+    }
+
+    $version = config('services.whatsapp.graph_api_version');
+
+    if (!$version) {
+        throw new RuntimeException(
+            'WhatsApp Graph API version is not configured.'
+        );
+    }
+
+    $baseUrl = "https://graph.facebook.com/{$version}";
+
+    return $this->requestSync(
+        tenantId: $tenantId,
+        account: $account,
+        number: $number,
+        accessToken: $accessToken,
+        baseUrl: $baseUrl,
+        syncType: 'history'
+    );
+}
+
 }

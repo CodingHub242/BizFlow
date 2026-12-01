@@ -132,6 +132,14 @@ export interface EngageWhatsAppNumber {
   messaging_limit_tier: string | null;
   is_default: boolean;
   status: 'active' | 'inactive';
+ 
+
+  // Coexistence details
+  onboarding_mode?: 'standard' | 'coexistence' | null;
+  signup_event?: string | null;
+  is_on_biz_app?: boolean | null;
+  platform_type?: string | null;
+
   created_at: string;
   updated_at: string;
 }
@@ -426,6 +434,14 @@ export interface ConnectWhatsAppPayload {
   business_id?: string | null;
   onboarding_mode: 'standard' | 'coexistence';
   signup_event: string;
+}
+
+export interface WhatsAppHistorySyncResult {
+  status: 'requesting' | 'requested' | 'processing' | 'completed' |
+          'failed' | 'unknown' | string;
+  request_id: string | null;
+  already_attempted: boolean;
+  error?: string | null;
 }
 
 
@@ -766,6 +782,15 @@ connectWhatsApp(
   return this.http.post<EngageWhatsAppAccountResponse>(
     `${this.apiUrl}/whatsapp/accounts`,
     payload
+  );
+}
+
+requestWhatsAppHistorySync(
+  numberId: number
+): Observable<ApiResponse<WhatsAppHistorySyncResult>> {
+  return this.http.post<ApiResponse<WhatsAppHistorySyncResult>>(
+    `${this.apiUrl}/whatsapp/numbers/${numberId}/sync-history`,
+    {}
   );
 }
 

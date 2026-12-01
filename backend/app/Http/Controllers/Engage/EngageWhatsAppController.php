@@ -222,6 +222,40 @@ public function connect(
         ], 502);
     }
 }
+public function syncHistory(
+    Request $request,
+    int $number,
+    EngageWhatsAppConnectionService $connectionService
+) {
+    try {
+        $result = $connectionService->requestHistorySync(
+            tenantId: (int) $request->user()->tenant_id,
+            numberId: $number
+        );
 
+        return response()->json([
+            'success' => true,
+            'message' => $result['already_attempted']
+                ? 'A history synchronization request has already been attempted for this number.'
+                : 'History synchronization request processed.',
+            'data' => $result,
+        ], 200);
+
+    } catch (\Illuminate\Validation\ValidationException $exception) {
+        throw $exception;
+
+    } catch (RuntimeException $exception) {
+        Log::warning('Manual WhatsApp history sync request failed.', [
+            'tenant_id' => $request->user()->tenant_id,
+            'number_id' => $number,
+            'reason' => $exception->getMessage(),
+        ]);
+
+        return response()->json([
+            'success' => false,
+            'message' => $exception->getMessage(),
+        ], 502);
+    }
+}
 
 }

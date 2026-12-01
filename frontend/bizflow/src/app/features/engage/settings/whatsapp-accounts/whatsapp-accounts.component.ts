@@ -4,7 +4,7 @@ import { finalize,firstValueFrom  } from 'rxjs';
 import {
   EngageService,
   EngageWhatsAppAccount,
-  EngageWhatsAppNumber,
+  EngageWhatsAppNumber,WhatsAppHistorySyncResult
 } from '../../../../core/services/engage.service';
 import { FacebookSdkService } from '../../../../core/services/facebook-sdk.service';
 import { environment } from '../../../../../environments/environment';
@@ -24,6 +24,8 @@ export class WhatsappAccountsComponent implements OnInit {
   private readonly facebookSdk = inject(FacebookSdkService);
 
   private readonly embeddedSignup = inject(WhatsAppEmbeddedSignupService);
+
+  historySyncStates: Record<number, WhatsAppHistorySyncResult> = {};
 
   facebookSdkReady = false;
   connectingMode: WhatsAppSignupMode | null = null;
@@ -282,6 +284,76 @@ async connectWhatsApp(mode: WhatsAppSignupMode): Promise<void> {
     this.errorMessage = '';
     this.successMessage = '';
   }
+
+  canSyncHistory(number: EngageWhatsAppNumber): boolean {
+  return (
+    number.status === 'active' &&
+    number.onboarding_mode === 'coexistence' &&
+    number.is_on_biz_app === true &&
+    number.platform_type === 'CLOUD_API'
+  );
+}
+
+requestHistorySync(number: EngageWhatsAppNumber): void {
+  if (!this.canSyncHistory(number)) {
+    return;
+  }
+
+  if (this.busyAction === `history-${number.id}`) {
+    return;
+  }
+
+  const existingState = this.historySyncStates[number.id];
+
+  if (existingState?.already_attempted) {
+    this.errorMessage =
+      'A history synchronization request has already been attempted for this number.';
+    return;
+  }
+
+  this.clearMessages();
+  this.busyAction = `history-${number.id}`;
+
+  this.engageService
+    .requestWhatsAppHistorySync(number.id)
+    .pipe(
+      finalize(() => {
+        this.busyAction = '';
+        this.cdr.detectChanges();
+      })
+    )
+    .subscribe({
+      next: (response) => {
+        const result = response.data;
+
+        this.historySyncStates[number.id] = result;
+
+        if (result.status === 'failed') {
+          this.errorMessage =
+            result.error ||
+            'Meta rejected the history synchronization request.';
+        } else if (result.status === 'unknown') {
+          this.errorMessage =
+            'The request outcome could not be confirmed. It will not be submitted again automatically.';
+        } else if (result.already_attempted) {
+          this.successMessage =
+            'A history synchronization request was already attempted for this number. No duplicate request was sent.';
+        } else {
+          this.successMessage =
+            'History synchronization request submitted. WhatsApp history will be processed as Meta delivers it.';
+        }
+
+        this.cdr.detectChanges();
+      },
+      error: (error) => {
+        this.errorMessage =
+          error?.error?.message ||
+          'Unable to request WhatsApp history synchronization.';
+
+        this.cdr.detectChanges();
+      },
+    });
+}
 
 //   async testFacebookSdk(): Promise<void> {
 //   try {

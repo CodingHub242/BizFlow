@@ -260,7 +260,34 @@
             </span>
           </div>
 
+          <span
+            class="quality-label"
+            *ngIf="historySyncStates[number.id] as syncState"
+          >
+            History sync: {{ syncState.status }}
+          </span>
+
           <div class="number-actions">
+
+            <button
+              type="button"
+              class="secondary-button history-sync-button"
+              *ngIf="canSyncHistory(number)"
+              [disabled]="
+                account.status !== 'active' ||
+                busyAction === 'history-' + number.id ||
+                historySyncStates[number.id]?.already_attempted
+              "
+              (click)="requestHistorySync(number)"
+            >
+              {{
+                busyAction === 'history-' + number.id
+                  ? 'Requesting history...'
+                  : historySyncStates[number.id]?.already_attempted
+                    ? 'History request submitted'
+                    : 'Sync WhatsApp History'
+              }}
+            </button>
 
             <button
               type="button"
@@ -291,6 +318,8 @@
                     : 'Activate'
               }}
             </button>
+
+
 
           </div>
 

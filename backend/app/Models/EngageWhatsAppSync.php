@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class EngageWhatsAppSync extends Model
 {
@@ -46,4 +47,20 @@ class EngageWhatsAppSync extends Model
     {
         return $this->belongsTo(EngageWhatsAppNumber::class, 'whatsapp_number_id');
     }
+
+	public function chunks(): HasMany
+	{
+	    return $this->hasMany(
+	        EngageWhatsAppSyncChunk::class,
+	        'whatsapp_sync_id'
+	    );
+	}
+
+    public function appContactEvents(): HasMany
+	{
+	    return $this->hasMany(
+	        EngageWhatsAppAppContactSyncEvent::class,
+	        'whatsapp_sync_id'
+	    );
+	}
 }
