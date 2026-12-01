@@ -106,6 +106,18 @@ class WhatsAppWebhookController extends Controller
 
                 continue;
             }
+
+			// Coexistence messages sent directly from WhatsApp Business App.
+			if (($change['field'] ?? null) === 'smb_message_echoes') {
+			    $this->ingestMessageEchoes(
+			        $change['value'] ?? [],
+			        $entry['id'] ?? null,
+			        $contactService,
+			        $conversationService
+			    );
+			
+			    continue;
+			}
 			
             if (($change['field'] ?? null) !== 'messages') {
                 continue;
@@ -796,6 +808,231 @@ private function ingestAppContactStateSync(
             'new_events_persisted' => $persisted,
         ]
     );
+}
+
+
+	
+/**
+ * Persist messages sent from the WhatsApp Business App.
+ *
+ * These are outbound echoes. They must never be sent to Meta again
+ * or dispatched to BeezBud.
+ */
+private function ingestMessageEchoes(
+    array $value,
+    ?string $wabaId,
+    EngageContactService $contactService,
+    EngageConversationService $conversationService
+): void {
+    $phoneNumberId = $value['metadata']['phone_number_id'] ?? null;
+
+    if (!is_string($phoneNumberId) || $phoneNumberId === '') {
+        Log::warning(
+            'WhatsApp message echo missing phone_number_id.'
+        );
+
+        return;
+    }
+
+    // Resolve the registered business number and tenant.
+    $whatsappNumber = EngageWhatsAppNumber::query()
+        ->with('account')
+        ->where('phone_number_id', $phoneNumberId)
+        ->where('status', 'active')
+        ->whereHas('account', function ($query) {
+            $query->where('status', 'active')
+                ->whereColumn(
+                    'engage_whatsapp_accounts.tenant_id',
+                    'engage_whatsapp_numbers.tenant_id'
+                );
+        })
+        ->first();
+
+    if (!$whatsappNumber || !$whatsappNumber->account) {
+        Log::warning(
+            'WhatsApp message echo received for an unregistered number.',
+            ['phone_number_id' => $phoneNumberId]
+        );
+
+        return;
+    }
+
+    // Verify the webhook WABA matches the registered account.
+    if (
+        !$wabaId ||
+        (string) $whatsappNumber->account->waba_id !== (string) $wabaId
+    ) {
+        Log::warning(
+            'WhatsApp message echo WABA does not match the registered account.',
+            ['phone_number_id' => $phoneNumberId]
+        );
+
+        return;
+    }
+
+    $tenantId = (int) $whatsappNumber->tenant_id;
+
+    // Meta delivers echoes separately from ordinary inbound messages.
+    $echoes = $value['message_echoes'] ?? null;
+
+    if (!is_array($echoes)) {
+        Log::warning(
+            'WhatsApp message echo webhook contains an invalid message_echoes field.',
+            ['phone_number_id' => $phoneNumberId]
+        );
+
+        return;
+    }
+
+    foreach ($echoes as $echo) {
+        if (!is_array($echo)) {
+            continue;
+        }
+
+        $businessPhone = $echo['from'] ?? null;
+        $customerPhone = $echo['to'] ?? null;
+        $providerMessageId = $echo['id'] ?? null;
+        $timestamp = $echo['timestamp'] ?? null;
+        $type = $echo['type'] ?? 'unknown';
+
+        if (
+            !is_string($businessPhone) ||
+            !is_string($customerPhone) ||
+            !is_string($providerMessageId) ||
+            $providerMessageId === '' ||
+            !is_numeric($timestamp)
+        ) {
+            Log::warning(
+                'WhatsApp message echo is missing required fields.',
+                [
+                    'phone_number_id' => $phoneNumberId,
+                    'message_id' => $providerMessageId,
+                ]
+            );
+
+            continue;
+        }
+
+        // Confirm that the echo's sender is the registered business number.
+        $normalizedBusinessPhone =
+            $contactService->normalizePhoneNumber($businessPhone);
+
+        $normalizedRegisteredPhone =
+            $whatsappNumber->display_phone_number
+                ? $contactService->normalizePhoneNumber(
+                    $whatsappNumber->display_phone_number
+                )
+                : null;
+
+        if (
+            $normalizedBusinessPhone &&
+            $normalizedRegisteredPhone &&
+            $normalizedBusinessPhone !== $normalizedRegisteredPhone
+        ) {
+            Log::warning(
+                'WhatsApp message echo sender does not match the registered number.',
+                [
+                    'phone_number_id' => $phoneNumberId,
+                    'message_id' => $providerMessageId,
+                ]
+            );
+
+            continue;
+        }
+
+        try {
+            $messageTimestamp = Carbon::createFromTimestamp(
+                (int) $timestamp
+            );
+
+            // Resolve the customer using the echo recipient, not its sender.
+            $contact = $contactService->resolveHistoricalContact(
+                $tenantId,
+                $customerPhone,
+                null,
+                $messageTimestamp
+            );
+
+            $body = match ($type) {
+                'text' => $echo['text']['body'] ?? null,
+                'image', 'video', 'document', 'audio', 'sticker'
+                    => $echo[$type]['caption'] ?? null,
+                'button' => $echo['button']['text'] ?? null,
+                'interactive' =>
+                    $echo['interactive']['button_reply']['title']
+                    ?? $echo['interactive']['list_reply']['title']
+                    ?? null,
+                default => null,
+            };
+
+            $media = null;
+
+            if (in_array($type, [
+                'image',
+                'video',
+                'document',
+                'audio',
+                'sticker',
+            ], true)) {
+                $media = $echo[$type] ?? null;
+            }
+
+            // Preserve unsupported message payloads instead of discarding them.
+            if ($body === null && $media === null) {
+                $media = [
+                    'unsupported_type' => $type,
+                    'payload' => $echo[$type] ?? null,
+                ];
+            }
+
+            $savedMessage = $conversationService->receiveOutboundMessageEcho(
+                $tenantId,
+                $contact,
+                [
+                    'whatsapp_number_id' => $whatsappNumber->id,
+                    'provider_message_id' => $providerMessageId,
+                    'timestamp' => $timestamp,
+                    'message_type' => $type,
+                    'body' => $body,
+                    'media' => $media,
+                    'metadata' => [
+                        'phone_number_id' => $phoneNumberId,
+                        'display_phone_number' =>
+                            $value['metadata']['display_phone_number'] ?? null,
+                        'echo_type' => $type,
+						'echoed_from' => $businessPhone,
+						'echoed_to' => $customerPhone,
+                    ],
+                ]
+            );
+
+            Log::info(
+                'WhatsApp Business App message echo processed.',
+                [
+                    'tenant_id' => $tenantId,
+                    'whatsapp_number_id' => $whatsappNumber->id,
+                    'conversation_id' => $savedMessage->conversation_id,
+                    'message_id' => $savedMessage->id,
+                    'provider_message_id' => $providerMessageId,
+                    'was_recently_created' => $savedMessage->wasRecentlyCreated,
+                ]
+            );
+        } catch (\Throwable $exception) {
+            Log::error(
+                'Unable to process WhatsApp Business App message echo.',
+                [
+                    'tenant_id' => $tenantId,
+                    'phone_number_id' => $phoneNumberId,
+                    'provider_message_id' => $providerMessageId,
+                    'exception' => $exception->getMessage(),
+                ]
+            );
+
+            // Return a webhook failure so Meta can retry.
+            // Already-persisted echoes are protected by provider_message_id.
+            throw $exception;
+        }
+    }
 }
 
 
