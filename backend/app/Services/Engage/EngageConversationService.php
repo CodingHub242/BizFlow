@@ -8,6 +8,8 @@ use App\Models\EngageMessage;
 use App\Models\Tenant;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
+use App\Models\EngageWhatsAppNumber;
+use Carbon\Carbon;
 
 class EngageConversationService
 {
@@ -134,4 +136,234 @@ class EngageConversationService
             return $message;
         });
     }
+
+	
+/**
+ * Import a historical WhatsApp message without triggering live-message
+ * behavior, unread-count changes, BeezBud processing or outbound dispatch.
+ *
+ * Required payload:
+ * - whatsapp_number_id
+ * - provider_message_id
+ * - direction: inbound|outbound
+ * - timestamp
+ *
+ * Optional payload:
+ * - message_type
+ * - body
+ * - media
+ * - status
+ * - metadata
+ */
+public function importHistoricalMessage(
+    int $tenantId,
+    EngageContact $contact,
+    array $payload
+): EngageMessage {
+    if (!$contact->exists || $contact->trashed()) {
+        throw new InvalidArgumentException(
+            'A valid active Engage contact is required.'
+        );
+    }
+
+    if ((int) $contact->tenant_id !== $tenantId) {
+        throw new InvalidArgumentException(
+            'Contact does not belong to the specified tenant.'
+        );
+    }
+
+    $whatsappNumberId = $payload['whatsapp_number_id'] ?? null;
+    $providerMessageId = $payload['provider_message_id'] ?? null;
+    $direction = $payload['direction'] ?? null;
+
+    if (!$whatsappNumberId) {
+        throw new InvalidArgumentException(
+            'A WhatsApp number is required for historical import.'
+        );
+    }
+
+    if (!is_string($providerMessageId) || trim($providerMessageId) === '') {
+        throw new InvalidArgumentException(
+            'A provider message ID is required for historical import.'
+        );
+    }
+
+    if (!in_array($direction, ['inbound', 'outbound'], true)) {
+        throw new InvalidArgumentException(
+            'Historical message direction must be inbound or outbound.'
+        );
+    }
+
+    if (!array_key_exists('timestamp', $payload)) {
+        throw new InvalidArgumentException(
+            'The original message timestamp is required.'
+        );
+    }
+
+    $timestampValue = $payload['timestamp'];
+
+    if ($timestampValue instanceof Carbon) {
+        $messageTimestamp = $timestampValue;
+    } elseif (is_numeric($timestampValue)) {
+        $messageTimestamp = Carbon::createFromTimestamp(
+            (int) $timestampValue
+        );
+    } elseif (is_string($timestampValue) && trim($timestampValue) !== '') {
+        $messageTimestamp = Carbon::parse($timestampValue);
+    } else {
+        throw new InvalidArgumentException(
+            'The historical message timestamp is invalid.'
+        );
+    }
+
+    $messageTimestamp = $messageTimestamp->copy();
+
+    if (empty($payload['body']) && empty($payload['media'])) {
+        throw new InvalidArgumentException(
+            'A historical message must contain text or media.'
+        );
+    }
+
+    return DB::transaction(function () use (
+        $tenantId,
+        $contact,
+        $payload,
+        $whatsappNumberId,
+        $providerMessageId,
+        $direction,
+        $messageTimestamp
+    ) {
+        // Verify that the WhatsApp number belongs to this tenant.
+        $whatsappNumber = EngageWhatsAppNumber::query()
+            ->whereKey($whatsappNumberId)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (!$whatsappNumber) {
+            throw new InvalidArgumentException(
+                'WhatsApp number does not belong to the specified tenant.'
+            );
+        }
+
+        // Idempotency check before touching conversation state.
+        $existingMessage = EngageMessage::query()
+            ->where('tenant_id', $tenantId)
+            ->where('provider_message_id', $providerMessageId)
+            ->first();
+
+        if ($existingMessage) {
+            return $existingMessage;
+        }
+
+        // Find the existing open conversation for this contact and number.
+        $conversation = EngageConversation::query()
+            ->where('tenant_id', $tenantId)
+            ->where('contact_id', $contact->id)
+            ->where('channel', 'whatsapp')
+            ->where('whatsapp_number_id', $whatsappNumberId)
+            ->where('status', 'open')
+            ->lockForUpdate()
+            ->first();
+
+        // Historical imports must not automatically assign AI ownership.
+        if (!$conversation) {
+            $conversation = EngageConversation::create([
+                'tenant_id' => $tenantId,
+                'contact_id' => $contact->id,
+                'channel' => 'whatsapp',
+                'status' => 'open',
+                'handling_mode' => EngageConversation::HANDLING_HUMAN,
+                'handling_version' => 0,
+                'unread_count' => 0,
+                'whatsapp_number_id' => $whatsappNumberId,
+            ]);
+        }
+
+        $status = strtolower(
+            (string) ($payload['status'] ?? (
+                $direction === 'outbound' ? 'sent' : 'received'
+            ))
+        );
+
+        if (!in_array($status, [
+            'received',
+            'sent',
+            'delivered',
+            'read',
+            'failed',
+        ], true)) {
+            $status = $direction === 'outbound' ? 'sent' : 'received';
+        }
+
+        $metadata = $payload['metadata'] ?? [];
+
+        if (!is_array($metadata)) {
+            $metadata = [];
+        }
+
+        $metadata['import_source'] = 'whatsapp_coexistence_history';
+
+        $message = EngageMessage::create([
+            'tenant_id' => $tenantId,
+            'conversation_id' => $conversation->id,
+            'provider_message_id' => $providerMessageId,
+            'direction' => $direction,
+            'message_type' => $payload['message_type'] ?? 'text',
+            'body' => $payload['body'] ?? null,
+            'status' => $status,
+            'media' => $payload['media'] ?? null,
+            'metadata' => $metadata,
+
+            // Mobile-app outbound messages are human-sent.
+            'sender_type' => $direction === 'outbound'
+                ? 'human'
+                : null,
+
+            'handling_version' => $conversation->handling_version,
+
+            // Preserve the original WhatsApp message timestamp.
+            'sent_at' => $direction === 'outbound'
+                ? $messageTimestamp
+                : null,
+
+            'received_at' => $direction === 'inbound'
+                ? $messageTimestamp
+                : null,
+
+            // Imported messages are never dispatched or AI-processed.
+            'dispatched_at' => null,
+            'ai_processing_status' => null,
+            'ai_processing_started_at' => null,
+            'ai_response_message_id' => null,
+            'ai_processing_token' => null,
+        ]);
+
+        // Update activity timestamps without moving them backwards.
+        $lastMessageAt = $conversation->last_message_at;
+
+        if (
+            !$lastMessageAt ||
+            $messageTimestamp->gt($lastMessageAt)
+        ) {
+            $conversation->last_message_at = $messageTimestamp;
+        }
+
+        if ($direction === 'inbound') {
+            $lastInboundAt = $conversation->last_inbound_at;
+
+            if (
+                !$lastInboundAt ||
+                $messageTimestamp->gt($lastInboundAt)
+            ) {
+                $conversation->last_inbound_at = $messageTimestamp;
+            }
+        }
+
+        // Deliberately do not change unread_count.
+        $conversation->save();
+
+        return $message;
+    });
+}
+
 }

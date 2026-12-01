@@ -7,6 +7,7 @@ use App\Models\EngageContact;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Collection;
 use InvalidArgumentException;
+use Carbon\Carbon;
 
 class EngageContactService
 {
@@ -151,4 +152,99 @@ public function findCoreCustomersByPhone(
         })
         ->values();
 }
+	
+/**
+ * Resolve or create an Engage contact from a historical WhatsApp message.
+ *
+ * Unlike live inbound resolution, this method preserves historical
+ * contact activity timestamps and never marks an old interaction as new.
+ */
+public function resolveHistoricalContact(
+    int $tenantId,
+    string $phone,
+    ?string $name,
+    Carbon $messageTimestamp
+): EngageContact {
+    $normalizedPhone = $this->normalizeGhanaPhone($phone);
+
+    if (!$normalizedPhone) {
+        throw new InvalidArgumentException(
+            'A valid Ghanaian phone number is required.'
+        );
+    }
+
+    return DB::transaction(function () use (
+        $tenantId,
+        $phone,
+        $normalizedPhone,
+        $name,
+        $messageTimestamp
+    ) {
+        $contact = EngageContact::withTrashed()
+            ->where('tenant_id', $tenantId)
+            ->where('normalized_phone', $normalizedPhone)
+            ->lockForUpdate()
+            ->first();
+
+        $customer = $this->findCoreCustomer(
+            $tenantId,
+            $normalizedPhone
+        );
+
+        if ($contact) {
+            if ($contact->trashed()) {
+                $contact->restore();
+            }
+
+            $contact->phone = $phone;
+
+            if ($name && !$contact->name) {
+                $contact->name = $name;
+            }
+
+            if (!$contact->customer_id && $customer) {
+                $contact->customer_id = $customer->id;
+                $contact->lifecycle_status = 'customer';
+            }
+
+            // Historical imports must preserve the actual interaction range.
+            $firstContactedAt = $contact->first_contacted_at;
+            $lastContactedAt = $contact->last_contacted_at;
+
+            if (
+                !$firstContactedAt ||
+                $messageTimestamp->lt($firstContactedAt)
+            ) {
+                $contact->first_contacted_at = $messageTimestamp;
+            }
+
+            if (
+                !$lastContactedAt ||
+                $messageTimestamp->gt($lastContactedAt)
+            ) {
+                $contact->last_contacted_at = $messageTimestamp;
+            }
+
+            $contact->save();
+
+            return $contact->fresh();
+        }
+
+        return EngageContact::create([
+            'tenant_id' => $tenantId,
+            'customer_id' => $customer?->id,
+            'name' => $name,
+            'phone' => $phone,
+            'normalized_phone' => $normalizedPhone,
+            'source' => 'whatsapp',
+            'lifecycle_status' => $customer
+                ? 'customer'
+                : 'prospect',
+            'status' => 'active',
+            'first_contacted_at' => $messageTimestamp,
+            'last_contacted_at' => $messageTimestamp,
+        ]);
+    });
+}
+
 }
