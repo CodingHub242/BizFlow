@@ -365,6 +365,15 @@ class EngageWhatsAppConnectionService
             );
         }
 
+		Log::info('WhatsApp Coexistence verification result.', [
+		    'tenant_id' => $tenantId,
+		    'phone_number_id' => $expectedPhoneNumberId,
+		    'onboarding_mode' => $onboardingMode,
+		    'is_on_biz_app' => $isOnBizApp,
+		    'platform_type' => $platformType,
+		    'verified' => $coexistenceVerified,
+		]);
+
         return [
             'account' => $account->makeHidden(['access_token']),
 
